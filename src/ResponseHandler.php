@@ -35,7 +35,7 @@ final class ResponseHandler
     }
 
     /**
-     * Throw a typed exception when the response carries a BotGate-level error.
+     * Throw on HTTP errors without reading successful binary responses.
      */
     public function ensureSuccessful(HttpResponse $response): void
     {
@@ -44,7 +44,19 @@ final class ResponseHandler
         }
 
         $status = $response->statusCode;
-        $message = $this->errorMessage($response);
+        $decoded = json_decode($response->bodyContents(), true);
+        /** @var array<string,mixed> $data */
+        $data = is_array($decoded) ? $decoded : [];
+
+        // BotGate wraps unsuccessful Telegram method responses in HTTP 400.
+        if ($status === 400
+            && ($data['ok'] ?? null) === false
+            && is_int($data['error_code'] ?? null)
+            && $data['error_code'] > 0) {
+            throw $this->telegramError($data, $status);
+        }
+
+        $message = $this->errorMessage($data, $status);
 
         throw match ($status) {
             401 => new UnauthorizedException($message, $status),
@@ -68,11 +80,14 @@ final class ResponseHandler
             ? (int) $data['error_code']
             : null;
 
-        return new TelegramException($description, $errorCode, $statusCode);
+        /** @var array<string,mixed> $parameters */
+        $parameters = is_array($data['parameters'] ?? null) ? $data['parameters'] : [];
+
+        return new TelegramException($description, $errorCode, $statusCode, parameters: $parameters);
     }
 
     /**
-     * @param array<string,mixed> $data
+     * @param  array<string,mixed>  $data
      */
     private function stringField(array $data, string $key): ?string
     {
@@ -97,19 +112,18 @@ final class ResponseHandler
         return $decoded;
     }
 
-    private function errorMessage(HttpResponse $response): string
+    /**
+     * @param  array<string,mixed>  $data
+     */
+    private function errorMessage(array $data, int $statusCode): string
     {
-        $decoded = json_decode($response->bodyContents(), true);
-
-        if (is_array($decoded)) {
-            foreach (['error', 'description', 'message'] as $key) {
-                if (isset($decoded[$key]) && is_string($decoded[$key])) {
-                    return $decoded[$key];
-                }
+        foreach (['error', 'description', 'message'] as $key) {
+            if (isset($data[$key]) && is_string($data[$key])) {
+                return $data[$key];
             }
         }
 
-        return sprintf('BotGate request failed with HTTP %d.', $response->statusCode);
+        return sprintf('BotGate request failed with HTTP %d.', $statusCode);
     }
 
     private function retryAfter(HttpResponse $response): ?int

@@ -36,6 +36,7 @@
         }
     },
     "scripts": {
+        "test": "@php vendor/bin/phpunit",
         "analyse": "phpstan analyse",
         "format": "pint"
     }

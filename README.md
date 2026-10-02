@@ -118,7 +118,7 @@ $callback = $update->callbackQuery(); // array|null
 
 ## Ответ
 
-`call()` и `callMultipart()` возвращают `BotGate\DTO\Response`:
+При успехе `call()` и `callMultipart()` возвращают `BotGate\DTO\Response`. При ошибке SDK выбрасывает исключение:
 
 ```php
 $response->ok;          // bool
@@ -130,23 +130,45 @@ $response->raw;         // array — исходный ответ целиком
 
 ## Обработка ошибок
 
-Все исключения SDK реализуют `BotGate\Exception\BotGateExceptionInterface`, поэтому их можно ловить одним блоком:
+Все исключения SDK реализуют `BotGate\Exception\BotGateExceptionInterface`. Начиная с SDK 1.1.0 ошибки Telegram внутри HTTP 400 доступны как `TelegramException`; HTTP-статус и код Telegram можно прочитать отдельно.
+
+| Источник | Исключение | Время ожидания |
+| --- | --- | --- |
+| Лимит BotGate, HTTP 429 | `RateLimitException` | `retryAfter()` из числового заголовка `Retry-After` |
+| Ошибка Telegram, HTTP 400 | `TelegramException` | `retryAfter()` из `parameters.retry_after`, если передано корректное целое число |
+
+`retryAfter()` возвращает секунды или `null`, если время неизвестно. Для Telegram проверяйте `telegramErrorCode() === 429` перед планированием повтора:
 
 ```php
 use BotGate\Exception\BotGateExceptionInterface;
 use BotGate\Exception\RateLimitException;
+use BotGate\Exception\TelegramException;
 use BotGate\Exception\UnauthorizedException;
 
 try {
     $client->bot('id')->call('sendMessage', $params);
 } catch (RateLimitException $e) {
-    // 429 — превышен лимит
+    $wait = $e->retryAfter();
+    // Лимит BotGate. При известном $wait отложите задание в очереди.
+} catch (TelegramException $e) {
+    if ($e->telegramErrorCode() === 429) {
+        $wait = $e->retryAfter();
+        // Лимит Telegram. При известном $wait отложите задание в очереди.
+    } else {
+        // Исправьте запрос или права бота с учётом telegramErrorCode().
+    }
 } catch (UnauthorizedException $e) {
     // 401 — неверный API-ключ
 } catch (BotGateExceptionInterface $e) {
     // любая другая ошибка SDK
 }
 ```
+
+`TelegramException::parameters()` сохраняет параметры Telegram, включая `migrate_to_chat_id`.
+`httpStatusCode()` и `getCode()` содержат HTTP-статус BotGate, а не `error_code` Telegram.
+Существующий `catch (BotGateException $e)` продолжает ловить `TelegramException`.
+
+Telegram 429 внутри HTTP 400 автоматически не повторяется. Стандартный транспорт по-прежнему повторяет HTTP 429, 502, 503 и 504 до `maxRetries` раз; исключение возвращается после завершения этих попыток. Если повторами управляет ваша очередь, задайте `maxRetries: 0`. Не повторяйте отправку с неизвестным результатом без проверки: это может создать дубликат.
 
 ## Лицензия
 

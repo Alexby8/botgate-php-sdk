@@ -11,11 +11,15 @@ use Throwable;
  */
 final class TelegramException extends BotGateException
 {
+    /**
+     * @param  array<string,mixed>  $parameters
+     */
     public function __construct(
         string $description,
         private readonly ?int $telegramErrorCode = null,
         int $httpStatusCode = 0,
         ?Throwable $previous = null,
+        private readonly array $parameters = [],
     ) {
         parent::__construct($description, $httpStatusCode, $previous);
     }
@@ -26,5 +30,25 @@ final class TelegramException extends BotGateException
     public function telegramErrorCode(): ?int
     {
         return $this->telegramErrorCode;
+    }
+
+    /**
+     * The Telegram `parameters` object, including any unknown fields.
+     *
+     * @return array<string,mixed>
+     */
+    public function parameters(): array
+    {
+        return $this->parameters;
+    }
+
+    /**
+     * Seconds to wait, or null when `retry_after` is absent or invalid.
+     */
+    public function retryAfter(): ?int
+    {
+        $seconds = $this->parameters['retry_after'] ?? null;
+
+        return is_int($seconds) && $seconds >= 0 ? $seconds : null;
     }
 }
